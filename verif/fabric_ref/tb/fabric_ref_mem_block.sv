@@ -106,6 +106,9 @@ end
 //=======================================================
 // Write - only the addressed bytes are touched
 //=======================================================
+// Same byte written by two ports in one cycle: the higher port index wins
+// (last non-blocking assignment in the loop). This is reported as an error
+// by the collision check below, but the result stays deterministic.
 always_ff @(posedge clk) begin
     if (rst && (CLEAR_ON_RST != 0)) begin
         for (int n = 0; n < N_BLOCKS; n++) begin
