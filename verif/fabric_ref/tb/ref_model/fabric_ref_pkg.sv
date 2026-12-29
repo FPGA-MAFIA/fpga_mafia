@@ -12,7 +12,7 @@
 // model (github issue #454).
 //
 // The fabric reference model does not recreate the routers or the mesh.
-// Instead every core reaches every tile's memory in a single cycle, and the
+// Instead, every core reaches every tile's memory in a single cycle, and the
 // address translation below is what decides which physical block and offset a
 // given virtual address lands on.
 //
@@ -97,21 +97,6 @@ typedef enum logic [2:0] {
     REGION_CR       = 3'd4,
     REGION_WHO_AM_I = 3'd5
 } t_ref_region;
-
-// A single core memory request. Byte enables follow the same convention as
-// source/common/mem.sv - one bit per 8 bit lane of the 32 bit data word.
-typedef struct packed {
-    logic                    valid;
-    logic                    wr_en;   // 1 = write, 0 = read
-    logic [3:0]              byte_en;
-    logic [31:0]             address; // virtual address as seen by the core
-    logic [31:0]             data;    // write data
-    t_tile_id                requestor_id;
-} t_ref_mem_req;
-
-typedef struct packed {
-    logic [31:0]             data;
-} t_ref_mem_rsp;
 
 // The result of the VA->PA translation.
 typedef struct packed {

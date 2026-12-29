@@ -61,9 +61,12 @@
 #define ROLE_AGGREGATOR 0x0A66
 #define ROLE_WORKER     0x0B0B
 
+// make the code more parametric.
+//
 int main() {
     volatile int me = WHO_AM_I[0];
 
+    // add senty check
     int col = (me >> 4) & 0xF;
     int row = (me >> 0) & 0xF;
     int idx = (col - 1) * 3 + (row - 1);
@@ -95,14 +98,12 @@ int main() {
     // ---- 4. tile 1,1 aggregates, everyone else is done -------------
     if (idx == 0) {
         LOCAL_SCRATCH[ROLE_SLOT] = ROLE_AGGREGATOR;
-
         // the barrier - wait for all nine workers to report in
         for (int t = 0; t < NUM_TILES; t++) {
             while (TILE_1_1_SCRATCH[FLAG_BASE + t] == 0) {
-                // spin
+                // spin (busy wait)
             }
         }
-
         int total = 0;
         for (int t = 0; t < NUM_TILES; t++) {
             total += TILE_1_1_SCRATCH[PARTIAL_BASE + t];
