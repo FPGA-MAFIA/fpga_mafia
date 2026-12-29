@@ -40,36 +40,43 @@
 // really exercises a barrier is the distributed sum.
 //-----------------------------------------------------------------------------
 
-#include "fabric_defines.h"
+#include "fabric_ref_sw.h"
 
-#define RESULT_BASE 16 // scratch[16] == offset 0xF040, clear of the mailbox
+// The two remote mailboxes, one slot per tile in each
+#define MAILBOX_A TILE_1_1_SCRATCH
+#define MAILBOX_B TILE_3_3_SCRATCH
+
+// The slots of the two tiles that own the mailboxes
+#define FIRST_SLOT 0               // tile 1,1
+#define LAST_SLOT  (NUM_TILES - 1) // tile 3,3
+
+// What each core writes, so the checker can tell the sources apart
+#define MAILBOX_B_TAG 0x100
+#define LOCAL_TAG     0x2000
+
+// Private results. The first slot is clear of the mailbox (see the layout above)
+#define LOCAL_SLOT     16
+#define FROM_A_SLOT    17
+#define FROM_B_SLOT    18
+#define READ_BACK_SLOT 19
 
 int main() {
-    volatile int me = WHO_AM_I[0];
+    int me  = my_tile_id();
+    int idx = tile_index(me);
 
-    // {col,row} nibbles -> flat slot 0..8. Pure arithmetic, no branches, so
-    // every core is still in step when it reaches the stores below.
-    int col = (me >> 4) & 0xF;
-    int row = (me >> 0) & 0xF;
-    int idx = (col - 1) * 3 + (row - 1);
+    // write to the memory of other tiles, each core into its own slot
+    MAILBOX_A[idx] = me;
+    MAILBOX_B[idx] = me + MAILBOX_B_TAG;
 
-    // ---- cross region WRITES -------------------------------------------
-    // my id into my own slot of tile 1,1
-    TILE_1_1_SCRATCH[idx] = me;
-    // a different value into the same slot number of tile 3,3
-    TILE_3_3_SCRATCH[idx] = me + 0x100;
+    // write locally, must stay untouched by all the remote traffic
+    LOCAL_SCRATCH[LOCAL_SLOT] = me + LOCAL_TAG;
 
-    // ---- local write, must stay untouched by all the remote traffic -----
-    LOCAL_SCRATCH[RESULT_BASE + 0] = me + 0x2000;
+    // read what other tiles wrote. All nine cores read the same two slots
+    LOCAL_SCRATCH[FROM_A_SLOT] = MAILBOX_A[FIRST_SLOT];
+    LOCAL_SCRATCH[FROM_B_SLOT] = MAILBOX_B[LAST_SLOT];
 
-    // ---- cross region READS --------------------------------------------
-    // every core reads the SAME two remote slots, and must see what tiles
-    // 1,1 and 3,3 deposited above
-    LOCAL_SCRATCH[RESULT_BASE + 1] = TILE_1_1_SCRATCH[0]; // tile 1,1 wrote 0x11
-    LOCAL_SCRATCH[RESULT_BASE + 2] = TILE_3_3_SCRATCH[8]; // tile 3,3 wrote 0x133
-
-    // read my own slot back through the explicit physical address of tile 1,1
-    LOCAL_SCRATCH[RESULT_BASE + 3] = TILE_1_1_SCRATCH[idx];
+    // read my own slot back from the remote tile
+    LOCAL_SCRATCH[READ_BACK_SLOT] = MAILBOX_A[idx];
 
     return 0;
 }
