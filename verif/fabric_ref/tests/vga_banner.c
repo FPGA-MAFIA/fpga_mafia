@@ -38,8 +38,12 @@
 #define PRINTED  0x00F1A1
 #define STOOD_BY 0x00D1D0
 
+_Static_assert(BANNER_CHARS <= COLUMN, "the banner must fit in one line");
+_Static_assert(WRITER_IDX < NUM_TILES, "the writer must be a real tile");
+
 int main() {
-    if (tile_index(my_tile_id()) == WRITER_IDX) {
+    // one writer for the whole screen, so no lock is needed (S2)
+    if (sw_start() == WRITER_IDX) {
         set_cursor(BANNER_ROW, BANNER_COL);
         rvc_printf(BANNER_TEXT);
         LOCAL_SCRATCH[0] = PRINTED;
@@ -48,5 +52,6 @@ int main() {
         LOCAL_SCRATCH[0] = STOOD_BY;
     }
 
+    sw_finish();
     return 0;
 }

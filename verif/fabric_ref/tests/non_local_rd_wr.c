@@ -33,11 +33,16 @@
 // TILE_1_1_SCRATCH pointers refer to the very same memory, so overlapping them
 // would have tile 1,1 overwrite another core's mailbox slot.
 //
-// Ordering note: there is no barrier here, and none is needed. Nothing before
-// the mailbox stores depends on the tile id in a way that changes control
-// flow, so all nine cores reach the stores together and every mailbox slot is
-// already populated by the time any core issues its loads. The test that
+// Ordering note: there is no barrier here, and in the model none is needed.
+// Nothing before the mailbox stores depends on the tile id in a way that changes
+// control flow, so all nine cores reach the stores together and every mailbox
+// slot is already populated by the time any core issues its loads. The test that
 // really exercises a barrier is the distributed sum.
+//
+// This holds in the model only (S5 in fabric_ref_sw.h). On the real fabric the
+// stores arrive at different times and a core could read a slot too early. The
+// check at the end then reports SW_ERR_NOT_IN_STEP, so the failure says that the
+// assumption broke and not that the memory is wrong.
 //-----------------------------------------------------------------------------
 
 #include "fabric_ref_sw.h"
@@ -60,9 +65,12 @@
 #define FROM_B_SLOT    18
 #define READ_BACK_SLOT 19
 
+_Static_assert(LOCAL_SLOT >= NUM_TILES, "private results must not overlap the mailbox");
+_Static_assert(READ_BACK_SLOT < TEST_SLOTS, "the slots must fit in the scratch pad");
+
 int main() {
+    int idx = sw_start();
     int me  = my_tile_id();
-    int idx = tile_index(me);
 
     // write to the memory of other tiles, each core into its own slot
     MAILBOX_A[idx] = me;
@@ -78,5 +86,10 @@ int main() {
     // read my own slot back from the remote tile
     LOCAL_SCRATCH[READ_BACK_SLOT] = MAILBOX_A[idx];
 
+    // both slots were written before I read them
+    SW_CHECK(LOCAL_SCRATCH[FROM_A_SLOT] != 0, SW_ERR_NOT_IN_STEP, LOCAL_SCRATCH[FROM_A_SLOT]);
+    SW_CHECK(LOCAL_SCRATCH[FROM_B_SLOT] != 0, SW_ERR_NOT_IN_STEP, LOCAL_SCRATCH[FROM_B_SLOT]);
+
+    sw_finish();
     return 0;
 }

@@ -35,10 +35,16 @@
 
 #define DONE_MARK 0x0A11CE00 // same on every tile, so a tile that never ran is obvious
 
+_Static_assert(DONE_SLOT < TEST_SLOTS, "the slots must fit in the scratch pad");
+
 int main() {
+    sw_start();
+
     LOCAL_SCRATCH[ID_SLOT]       = my_tile_id();               // I know who I am
     LOCAL_SCRATCH[ID_PLUS1_SLOT] = LOCAL_SCRATCH[ID_SLOT] + 1; // I can read back my own memory
     LOCAL_SCRATCH[DONE_SLOT]     = DONE_MARK;
+
+    sw_finish();
 
     return 0;
 }

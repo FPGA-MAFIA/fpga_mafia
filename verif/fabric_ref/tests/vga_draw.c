@@ -59,6 +59,13 @@
 #define PATTERN_STEP 0x11    // tile index i fills its box with 0x11 * (i + 1)
 #define DONE_MARK    0x7D02E
 
+// Every core stays inside its own cell, and every cell inside the screen. That is
+// what makes the shared screen safe without a lock: no byte has two writers (S2).
+_Static_assert(SCREEN_BYTE_COLS * SCREEN_ROWS == FABRIC_VGA_BYTES, "wrong screen size");
+_Static_assert(BOX_MARGIN_BYTE_COLS + BOX_BYTE_COLS <= CELL_BYTE_COLS, "box wider than its cell");
+_Static_assert(BOX_MARGIN_ROWS + BOX_ROWS <= CELL_ROWS, "box taller than its cell");
+_Static_assert(PATTERN_STEP * NUM_TILES <= 0xFF, "the pattern must fit in a byte");
+
 // Offset in the VGA memory of the byte at (row, byte_col)
 static inline int vga_offset(int row, int byte_col) {
     return (row / ROWS_PER_BLOCK) * BYTES_PER_BLOCK
@@ -76,15 +83,18 @@ static void draw_box(int first_row, int first_byte_col, unsigned char pattern) {
 }
 
 int main() {
-    int me = my_tile_id();
+    int idx = sw_start();
+    int me  = my_tile_id();
 
     // my place in the mesh is my place on the screen
     int first_row      = (tile_row(me) - 1) * CELL_ROWS      + BOX_MARGIN_ROWS;
     int first_byte_col = (tile_col(me) - 1) * CELL_BYTE_COLS + BOX_MARGIN_BYTE_COLS;
 
-    draw_box(first_row, first_byte_col, PATTERN_STEP * (tile_index(me) + 1));
+    draw_box(first_row, first_byte_col, PATTERN_STEP * (idx + 1));
 
     LOCAL_SCRATCH[0] = DONE_MARK; // every core really ran this
+
+    sw_finish();
 
     return 0;
 }

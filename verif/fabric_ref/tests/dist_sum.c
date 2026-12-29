@@ -55,6 +55,15 @@
 #define NUMS_PER_TILE  10 // each tile sums this many integers
 #define DELAY_PER_TILE 64 // delay loop iterations, multiplied by the tile index
 
+// How many times the aggregator polls, over the whole barrier, before it gives up.
+// Far more than the slowest core needs, and it still ends before the 500us timeout
+// of the test bench, so a missing core gives an error code and not a TIMEOUT.
+#define BARRIER_MAX_POLLS 2000
+
+// 1 + 2 + ... + N
+#define LAST_NUM       (NUM_TILES * NUMS_PER_TILE)
+#define EXPECTED_TOTAL (LAST_NUM * (LAST_NUM + 1) / 2)
+
 // ---- scratch pad layout -------------------------------------------------
 #define SHARED_SCRATCH TILE_1_1_SCRATCH // where the cores meet
 #define AGGREGATOR_IDX 0                // tile 1,1, the owner of SHARED_SCRATCH
@@ -67,6 +76,13 @@
 
 #define ROLE_AGGREGATOR 0x0A66
 #define ROLE_WORKER     0x0B0B
+
+// Tile 1,1 sees SHARED_SCRATCH and LOCAL_SCRATCH as the same memory, so none of
+// these areas may overlap.
+_Static_assert(PARTIAL_BASE + NUM_TILES <= FLAG_BASE,  "partials overlap the flags");
+_Static_assert(FLAG_BASE    + NUM_TILES <= TOTAL_SLOT, "flags overlap the total");
+_Static_assert(TOTAL_SLOT < MY_SUM_SLOT && MY_SUM_SLOT < ROLE_SLOT, "result slots overlap");
+_Static_assert(ROLE_SLOT < TEST_SLOTS, "the slots must fit in the scratch pad");
 
 // Sum my share of the integers: idx*N + 1 .. idx*N + N
 static int sum_my_share(int idx) {
@@ -86,16 +102,28 @@ static void delay_by_index(int idx) {
     }
 }
 
+// A flag left over from an earlier run would open the barrier too early (H6).
+// Only I write my flag, so nobody can raise it while I look.
+static void check_my_flag_is_clear(int idx) {
+    int flag = SHARED_SCRATCH[FLAG_BASE + idx];
+    SW_CHECK(flag == 0, SW_ERR_STALE_FLAG, flag);
+}
+
 // The data goes first and the flag second. A raised flag means valid data.
+// Both are in the same tile, otherwise the fabric could deliver the flag first (H4).
 static void publish(int idx, int partial) {
     SHARED_SCRATCH[PARTIAL_BASE + idx] = partial;
     SHARED_SCRATCH[FLAG_BASE    + idx] = 1;
 }
 
-// The barrier
+// The barrier. Bounded, so a core that never arrives cannot hang us (F3).
 static void wait_for_all_tiles(void) {
+    int polls = 0;
     for (int t = 0; t < NUM_TILES; t++) {
-        while (SHARED_SCRATCH[FLAG_BASE + t] == 0) { }
+        while (SHARED_SCRATCH[FLAG_BASE + t] == 0) {
+            polls++;
+            SW_CHECK(polls < BARRIER_MAX_POLLS, SW_ERR_BARRIER_TIMEOUT, t);
+        }
     }
 }
 
@@ -108,8 +136,9 @@ static int add_partials(void) {
 }
 
 int main() {
-    int idx     = tile_index(my_tile_id());
+    int idx     = sw_start();
     int partial = sum_my_share(idx);
+    check_my_flag_is_clear(idx);
     LOCAL_SCRATCH[MY_SUM_SLOT] = partial;
 
     delay_by_index(idx);
@@ -118,11 +147,14 @@ int main() {
     if (idx == AGGREGATOR_IDX) {
         LOCAL_SCRATCH[ROLE_SLOT] = ROLE_AGGREGATOR;
         wait_for_all_tiles();
-        SHARED_SCRATCH[TOTAL_SLOT] = add_partials();
+        int total = add_partials();
+        SHARED_SCRATCH[TOTAL_SLOT] = total;
+        SW_CHECK(total == EXPECTED_TOTAL, SW_ERR_BAD_TOTAL, total);
     }
     else {
         LOCAL_SCRATCH[ROLE_SLOT] = ROLE_WORKER;
     }
 
+    sw_finish();
     return 0;
 }
