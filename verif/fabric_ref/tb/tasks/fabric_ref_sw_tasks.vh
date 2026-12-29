@@ -122,6 +122,24 @@ task automatic check_word(input string       check_name,
     end
 endtask
 
+// The software checks its own assumptions and leaves a status in the last word of
+// its scratch pad, and the offending value in the word before it. The codes are in
+// tests/fabric_ref_sw.h.
+localparam logic [31:0] SW_STATUS_PASS   = 32'h0000900D;
+localparam logic [15:0] SW_DETAIL_OFFSET = 16'hFFF8;
+localparam logic [15:0] SW_STATUS_OFFSET = 16'hFFFC;
+
+task automatic check_sw_status();
+    for (int p = 0; p < N_TILES; p++) begin
+        if (dmem_word(p, SW_STATUS_OFFSET) !== SW_STATUS_PASS) begin
+            $display("[INFO] tile 0x%02h software status 0x%08h, detail 0x%08h",
+                     tile_id_from_idx(p),
+                     dmem_word(p, SW_STATUS_OFFSET), dmem_word(p, SW_DETAIL_OFFSET));
+        end
+        check_word($sformatf("tile%0d_sw_status", p), dmem_word(p, SW_STATUS_OFFSET), SW_STATUS_PASS);
+    end
+endtask
+
 // Every tile must have finished, and none of them by an unexpected route.
 task automatic check_all_tiles_finished();
     check_word("all_tiles_reached_ebreak", {{(32-N_TILES){1'b0}}, tile_ebreak},
@@ -149,6 +167,7 @@ endtask
 // =============================
 task automatic check_software(input string test);
     check_all_tiles_finished();
+    check_sw_status();
     if (test == "fabric_alive") begin
         `include "fabric_alive_chk.sv"
     end

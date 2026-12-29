@@ -26,19 +26,25 @@
 // touched at all.
 //-----------------------------------------------------------------------------
 
-#include "fabric_defines.h"
+#include "fabric_ref_sw.h"
+
+// Where the results go in each core's own scratch pad
+#define ID_SLOT       0
+#define ID_PLUS1_SLOT 1
+#define DONE_SLOT     2
+
+#define DONE_MARK 0x0A11CE00 // same on every tile, so a tile that never ran is obvious
+
+_Static_assert(DONE_SLOT < TEST_SLOTS, "the slots must fit in the scratch pad");
 
 int main() {
-    volatile int me = WHO_AM_I[0];
+    sw_start();
 
-    // proof that the core knows who it is
-    LOCAL_SCRATCH[0] = me;
+    LOCAL_SCRATCH[ID_SLOT]       = my_tile_id();               // I know who I am
+    LOCAL_SCRATCH[ID_PLUS1_SLOT] = LOCAL_SCRATCH[ID_SLOT] + 1; // I can read back my own memory
+    LOCAL_SCRATCH[DONE_SLOT]     = DONE_MARK;
 
-    // proof that it can read back what it wrote to its own memory
-    LOCAL_SCRATCH[1] = LOCAL_SCRATCH[0] + 1;
-
-    // a constant every tile writes, so a tile that never ran is obvious
-    LOCAL_SCRATCH[2] = 0x0A11CE00;
+    sw_finish();
 
     return 0;
 }

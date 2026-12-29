@@ -25,27 +25,33 @@
 
 #include "big_core_defines.h"
 #include "graphic_vga.h"
-#include "fabric_defines.h"
+#include "fabric_ref_sw.h"
+
+// vga_banner_chk.sv holds the same text and position, change them together.
+#define BANNER_TEXT  "Final Project Done"
+#define BANNER_CHARS ((int) sizeof(BANNER_TEXT) - 1)
+#define BANNER_ROW   2
+#define BANNER_COL   ((COLUMN - BANNER_CHARS) / 2) // centered, COLUMN is 80
+
+#define WRITER_IDX 0 // tile 1,1, the only core that prints
 
 #define PRINTED  0x00F1A1
 #define STOOD_BY 0x00D1D0
 
+_Static_assert(BANNER_CHARS <= COLUMN, "the banner must fit in one line");
+_Static_assert(WRITER_IDX < NUM_TILES, "the writer must be a real tile");
+
 int main() {
-    volatile int me = WHO_AM_I[0];
-
-    int col = (me >> 4) & 0xF;
-    int row = (me >> 0) & 0xF;
-    int idx = (col - 1) * 3 + (row - 1);
-
-    if (idx == 0) {
-        // text row 2, column 31: one row below the top, centered
-        set_cursor(2, 31);
-        rvc_printf("Final Project Done");
+    // one writer for the whole screen, so no lock is needed (S2)
+    if (sw_start() == WRITER_IDX) {
+        set_cursor(BANNER_ROW, BANNER_COL);
+        rvc_printf(BANNER_TEXT);
         LOCAL_SCRATCH[0] = PRINTED;
     }
     else {
         LOCAL_SCRATCH[0] = STOOD_BY;
     }
 
+    sw_finish();
     return 0;
 }
