@@ -48,67 +48,77 @@
 // of being hoisted into a register, which would hang forever.
 //-----------------------------------------------------------------------------
 
-#include "fabric_defines.h"
+#include "fabric_ref_sw.h"
 
-#define NUM_TILES    9
+// ---- parameters -------------------------------------------------------
+// dist_sum_chk.sv holds the matching expected values, change them together.
+#define NUMS_PER_TILE  10 // each tile sums this many integers
+#define DELAY_PER_TILE 64 // delay loop iterations, multiplied by the tile index
 
-#define PARTIAL_BASE 0
-#define FLAG_BASE    16
-#define TOTAL_SLOT   32
-#define MY_SUM_SLOT  40
-#define ROLE_SLOT    48
+// ---- scratch pad layout -------------------------------------------------
+#define SHARED_SCRATCH TILE_1_1_SCRATCH // where the cores meet
+#define AGGREGATOR_IDX 0                // tile 1,1, the owner of SHARED_SCRATCH
+
+#define PARTIAL_BASE 0  // shared,  one slot per tile
+#define FLAG_BASE    16 // shared,  one slot per tile
+#define TOTAL_SLOT   32 // shared,  written only by the aggregator
+#define MY_SUM_SLOT  40 // private, a copy of my own partial
+#define ROLE_SLOT    48 // private, which path this core took
 
 #define ROLE_AGGREGATOR 0x0A66
 #define ROLE_WORKER     0x0B0B
 
-// make the code more parametric.
-//
-int main() {
-    volatile int me = WHO_AM_I[0];
-
-    // add senty check
-    int col = (me >> 4) & 0xF;
-    int row = (me >> 0) & 0xF;
-    int idx = (col - 1) * 3 + (row - 1);
-
-    // ---- 1. do my own slice of the work ----------------------------
-    int base = idx * 10;
+// Sum my share of the integers: idx*N + 1 .. idx*N + N
+static int sum_my_share(int idx) {
+    int base = idx * NUMS_PER_TILE;
     int sum  = 0;
-    for (int k = 1; k <= 10; k++) {
+    for (int k = 1; k <= NUMS_PER_TILE; k++) {
         sum += base + k;
     }
-    LOCAL_SCRATCH[MY_SUM_SLOT] = sum;
+    return sum;
+}
 
-    // ---- 2. stagger the cores on purpose ---------------------------
-    // Nothing above this point branches on the tile id, so without this
-    // delay all nine cores would reach the publish below on the very same
-    // cycle, the barrier would never actually block, and the test would
-    // pass for the wrong reason. The delay grows with the tile index and
-    // the aggregator has none, so tile 1,1 is guaranteed to arrive at the
-    // barrier well before the last worker reports in.
+// Make the cores arrive at different times, tile 1,1 first
+static void delay_by_index(int idx) {
     volatile int spin = 0;
-    for (int d = 0; d < idx * 64; d++) {
+    for (int d = 0; d < idx * DELAY_PER_TILE; d++) {
         spin = spin + 1;
     }
+}
 
-    // ---- 3. publish the partial, THEN announce it is ready ---------
-    TILE_1_1_SCRATCH[PARTIAL_BASE + idx] = sum;
-    TILE_1_1_SCRATCH[FLAG_BASE    + idx] = 1;
+// The data goes first and the flag second. A raised flag means valid data.
+static void publish(int idx, int partial) {
+    SHARED_SCRATCH[PARTIAL_BASE + idx] = partial;
+    SHARED_SCRATCH[FLAG_BASE    + idx] = 1;
+}
 
-    // ---- 4. tile 1,1 aggregates, everyone else is done -------------
-    if (idx == 0) {
+// The barrier
+static void wait_for_all_tiles(void) {
+    for (int t = 0; t < NUM_TILES; t++) {
+        while (SHARED_SCRATCH[FLAG_BASE + t] == 0) { }
+    }
+}
+
+static int add_partials(void) {
+    int total = 0;
+    for (int t = 0; t < NUM_TILES; t++) {
+        total += SHARED_SCRATCH[PARTIAL_BASE + t];
+    }
+    return total;
+}
+
+int main() {
+    int idx     = tile_index(my_tile_id());
+    int partial = sum_my_share(idx);
+    LOCAL_SCRATCH[MY_SUM_SLOT] = partial;
+
+    delay_by_index(idx);
+    publish(idx, partial);
+
+    if (idx == AGGREGATOR_IDX) {
         LOCAL_SCRATCH[ROLE_SLOT] = ROLE_AGGREGATOR;
-        // the barrier - wait for all nine workers to report in
-        for (int t = 0; t < NUM_TILES; t++) {
-            while (TILE_1_1_SCRATCH[FLAG_BASE + t] == 0) {
-                // spin (busy wait)
-            }
-        }
-        int total = 0;
-        for (int t = 0; t < NUM_TILES; t++) {
-            total += TILE_1_1_SCRATCH[PARTIAL_BASE + t];
-        }
-        TILE_1_1_SCRATCH[TOTAL_SLOT] = total;
+        wait_for_all_tiles();
+        SHARED_SCRATCH[TOTAL_SLOT] = add_partials();
     }
     else {
         LOCAL_SCRATCH[ROLE_SLOT] = ROLE_WORKER;
